@@ -5,14 +5,21 @@
 package mask_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"go/doc"
+	"go/format"
+	"go/parser"
+	"go/token"
 	"math"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"testing"
 	"unicode/utf8"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/altessa-s/go-slogx/mask"
@@ -250,4 +257,70 @@ func TestL8URLMasksLastSegment(t *testing.T) {
 		require.Equal(t, "host", output.Host)
 		require.Equal(t, "/********", output.Path)
 	}
+}
+
+// TestMustPartial masks as Partial for valid arguments and panics with ErrParams for every argument Partial refuses.
+func TestMustPartial(t *testing.T) {
+	t.Parallel()
+
+	for _, args := range [][2]int{{0, 4}, {1, 1}, {3, 0}, {math.MaxInt, math.MaxInt}} {
+		want, err := mask.Partial(args[0], args[1], '#')
+		require.NoError(t, err)
+
+		got := mask.MustPartial(args[0], args[1], '#')
+		for _, s := range []string{"", "a", "1234", "12345678", "секрет"} {
+			require.Equal(t, want(s), got(s), "%v %q", args, s)
+		}
+	}
+
+	require.Equal(t, "****5678", mask.MustPartial(0, 4, '*')("12345678"))
+	require.Equal(t, "***", mask.MustPartial(0, 0, '*')("abc"))
+
+	for name, call := range map[string]func(){
+		"negative first": func() { mask.MustPartial(-1, 0, '*') },
+		"negative last":  func() { mask.MustPartial(0, -1, '*') },
+		"negative rune":  func() { mask.MustPartial(0, 0, -1) },
+		"surrogate rune": func() { mask.MustPartial(0, 0, 0xD800) },
+		"above max rune": func() { mask.MustPartial(0, 0, utf8.MaxRune+1) },
+	} {
+		require.PanicsWithError(t, mask.ErrParams.Error(), call, name)
+
+		func() {
+			defer func() {
+				err, ok := recover().(error)
+				require.True(t, ok, name)
+				require.ErrorIs(t, err, mask.ErrParams, name)
+			}()
+
+			call()
+		}()
+	}
+}
+
+func TestMustPartialExampleDocumentation(t *testing.T) {
+	t.Parallel()
+
+	paths, err := filepath.Glob("example*_test.go")
+	require.NoError(t, err)
+
+	for _, path := range paths {
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
+		require.NoError(t, err)
+
+		for _, example := range doc.Examples(file) {
+			if example.Name != "MustPartial" {
+				continue
+			}
+
+			var rendered bytes.Buffer
+			require.NoError(t, format.Node(&rendered, fset, example.Code))
+			assert.Contains(t, rendered.String(), "mask.MustPartial(")
+			assert.NotNil(t, example.Play, "MustPartial example must be runnable in the playground")
+
+			return
+		}
+	}
+
+	t.Fatal("MustPartial example not found")
 }
