@@ -14,9 +14,6 @@ useDefault = true
 [allowlist]
 description = "Verified synthetic fixtures and documentation placeholders"
 paths = [
-    # Local tooling directory (ignored by .gitignore, holds local worktrees):
-    # never committed, may contain documentation examples.
-    '''\.claude/.*''',
     # Synthetic credential literals used by masking regression tests.
     '''^handler/masking/ported_handler_kindany_test\.go$''',
 ]
