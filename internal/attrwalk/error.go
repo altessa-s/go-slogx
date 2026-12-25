@@ -25,8 +25,9 @@ var lineBreaks = strings.NewReplacer(
 )
 
 // Match through the last @ in a URL authority, stopping at path, query,
-// fragment or surrounding text delimiters. Preserve the original scheme.
-var urlUserinfo = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.\-]*://)[^/?#\s\p{Z}"<>]*@`)
+// fragment or surrounding text delimiters. Require a text boundary for
+// scheme-less references so a double slash inside a path stays intact.
+var urlUserinfo = regexp.MustCompile(`((?:[A-Za-z][A-Za-z0-9+.\-]*:|^|[\s\p{Z}"'<(\[{])//)[^/?#\s\p{Z}"<>]*@`)
 
 func maskError(err error, limit int, fn mask.Func) (text string) {
 	defer func() {
@@ -45,7 +46,7 @@ func maskError(err error, limit int, fn mask.Func) (text string) {
 		return r
 	}, text)
 
-	if strings.Contains(text, "://") && strings.Contains(text, "@") {
+	if strings.Contains(text, "//") && strings.Contains(text, "@") {
 		text = urlUserinfo.ReplaceAllString(text, "${1}")
 	}
 

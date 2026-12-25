@@ -54,6 +54,9 @@ func TestErrorRendering(t *testing.T) {
 		{"control characters", errors.New("\x00a\tb\r\nc\x1b[31m\x7f\u0085d\u2028e\u2029f"), "ab; c[31m; d; e; f"},
 		{"invalid UTF-8", errors.New("a\xff\xfe�b"), "a�b"},
 		{"multiple URLs", errors.New("open (https://u:p%40ss@[::1]:80/a@b?q=u@v#x@y), then git+ssh://user@host."), "open (https://[::1]:80/a@b?q=u@v#x@y), then git+ssh://host."},
+		{"network path with password", errors.New("open //user:secret@host/path"), "open //host/path"},
+		{"network path with username", errors.New("//user@host"), "//host"},
+		{"network path at signs", errors.New("//host/a@b//c@d?q=u@v#x@y"), "//host/a@b//c@d?q=u@v#x@y"},
 		{"other at signs", errors.New("mail a@b about https://host/a@b and https://host?q=a@b"), "mail a@b about https://host/a@b and https://host?q=a@b"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
