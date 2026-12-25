@@ -5,6 +5,8 @@
 // Package masking applies mask rules to attribute values before they reach the
 // next handler. Rules match dotted paths and leaf keys. WithMessageMask opts
 // in to redacting the record message. New validates all rules.
+// With rules active, error attributes use sanitized, length-limited text.
+// Errors with custom JSON marshaling and errors inside JSON containers use JSON.
 //
 // # Usage
 //

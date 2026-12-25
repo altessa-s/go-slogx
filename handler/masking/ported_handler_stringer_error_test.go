@@ -15,29 +15,24 @@ import (
 	"github.com/altessa-s/go-slogx/handler/masking"
 )
 
-// errUnexportedMsg models the shape that triggers the regression: the
-// human-readable payload lives in an unexported field and is reachable only
-// through Error()/String() (as for a proto validation error).
 type errUnexportedMsg struct{ msg string }
 
 func (e *errUnexportedMsg) Error() string { return e.msg }
 
-// Private error payloads must not reach native sink formatting.
-func TestHandler_KindAny_PrivateErrorUsesJSON(t *testing.T) {
+func TestHandler_KindAny_PrivateErrorUsesText(t *testing.T) {
 	t.Parallel()
 
 	inner, store := newCaptureHandler()
-	// WithDefaults mirrors the service wiring (factory uses it), so the masking
-	// reflect-descent path is active rather than the no-rules fast path.
 	h := portedHandler(t, inner, masking.WithDefaults(true))
 	lg := slog.New(h)
 
 	lg.LogAttrs(t.Context(), slog.LevelWarn, "validation failed",
-		slog.Any("error", &errUnexportedMsg{msg: "slug: required field cannot be cleared"}))
+		slog.Any("error", &errUnexportedMsg{msg: "required field is empty"}))
 
 	v, ok := store.attrs["error"]
 	require.True(t, ok, "error attribute must reach the inner handler")
-	require.Equal(t, map[string]any{}, v.Any())
+	require.Equal(t, slog.KindString, v.Kind())
+	require.Equal(t, "required field is empty", v.String())
 }
 
 // stringerOnly exposes a private payload through native text formatting.
@@ -48,11 +43,7 @@ func (s stringerOnly) String() string { return s.v }
 // plainUnexported has no JSON fields.
 type plainUnexported struct{ x int }
 
-// renderThroughMasking logs a single attribute through the masking handler into
-// a real slog text handler (WithDefaults mirrors the service wiring). Unlike the
-// capture handler, a real handler omits empty groups — which is exactly the slog
-// behavior that makes a collapsed attribute disappear from the log — so this is
-// what actually proves an attribute survives to the output.
+// renderThroughMasking uses a text sink that omits empty groups.
 func renderThroughMasking(t *testing.T, attr slog.Attr) string {
 	t.Helper()
 

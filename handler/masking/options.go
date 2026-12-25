@@ -5,7 +5,13 @@
 package masking
 
 //go:generate optgen generate --keep-empty-strings --no-default-modifiers
-import "github.com/altessa-s/go-slogx/mask"
+import (
+	"github.com/altessa-s/go-slogx/internal/attrwalk"
+	"github.com/altessa-s/go-slogx/mask"
+)
+
+// DefaultMaxErrorLength is the byte limit for sanitized error text, including the truncation suffix.
+const DefaultMaxErrorLength = attrwalk.DefaultMaxErrorLength
 
 type options struct {
 	rules         []mask.Rule `optgen:"append"`
@@ -13,4 +19,6 @@ type options struct {
 	defaultMask   mask.Func
 	messageMask   mask.Func
 	caseSensitive bool `optval:"param"`
+	// WithMaxErrorLength sets the byte limit for sanitized error text. Nonpositive values use DefaultMaxErrorLength.
+	maxErrorLength int `optgen:"default=DefaultMaxErrorLength"`
 }

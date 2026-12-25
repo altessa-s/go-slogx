@@ -110,7 +110,7 @@ func New(next slog.Handler, opts ...Option) (*Handler, error) {
 		return &Handler{Base: handlerbase.NewBase(next), messageMask: o.messageMask}, nil
 	}
 
-	walker := &attrwalk.Walker{Match: m.match}
+	walker := &attrwalk.Walker{Match: m.match, MaxErrorLength: o.maxErrorLength}
 
 	return &Handler{Base: handlerbase.NewBase(next), messageMask: o.messageMask, walker: walker}, nil
 }

@@ -27,7 +27,8 @@ const marshalFailurePlaceholder = "<masking: JSON encoding failed>"
 // Walker masks resolved attributes and their JSON representation.
 // Match must be immutable and safe for concurrent calls.
 type Walker struct {
-	Match func(string, string) mask.Func
+	Match          func(string, string) mask.Func
+	MaxErrorLength int
 }
 
 // Attr returns a masked attribute without changing the caller's input.
@@ -49,11 +50,11 @@ func (h *Walker) maskAttributeDepth(attr slog.Attr, groups []string, depth int) 
 		return attr
 	}
 
-	if depth >= maxMaskDescentDepth && (attr.Value.Kind() == slog.KindGroup || attr.Value.Kind() == slog.KindAny) {
-		return slog.String(attr.Key, depthLimitPlaceholder)
-	}
-
 	if attr.Value.Kind() == slog.KindGroup {
+		if depth >= maxMaskDescentDepth {
+			return slog.String(attr.Key, depthLimitPlaceholder)
+		}
+
 		attrs := attr.Value.Group()
 		out := make([]slog.Attr, 0, min(len(attrs), maxContainerBreadth)+1)
 
@@ -73,29 +74,50 @@ func (h *Walker) maskAttributeDepth(attr slog.Attr, groups []string, depth int) 
 		return slog.Attr{Key: attr.Key, Value: slog.GroupValue(out...)}
 	}
 
-	if fn := h.Match(attr.Key, h.buildFieldPath(groups, attr.Key)); fn != nil {
-		return h.applyMask(attr, fn, depth)
+	fn := h.Match(attr.Key, h.buildFieldPath(groups, attr.Key))
+	if attr.Value.Kind() == slog.KindAny {
+		return h.maskAny(attr.Key, attr.Value.Any(), groups, depth, fn)
 	}
 
-	if attr.Value.Kind() == slog.KindAny {
-		tree, failure := jsonTree(attr.Value.Any())
-		if failure != "" {
-			return slog.String(attr.Key, failure)
-		}
-
-		attr.Value = h.walkJSON(tree, slices.Concat(groups, []string{attr.Key}), depth)
-		if attr.Key == "" && tree == nil {
-			// Preserve JSON null without turning this into an omitted zero Attr.
-			attr.Value = slog.AnyValue((*string)(nil))
-		}
-
-		if attr.Key == "" && attr.Value.Kind() == slog.KindGroup {
-			// An empty-key slog group is inlined, but a JSON object keeps its key.
-			attr.Value = slog.AnyValue(jsonValue(attr.Value))
-		}
+	if fn != nil {
+		return h.applyMask(attr, fn)
 	}
 
 	return attr
+}
+
+func (h *Walker) maskAny(key string, raw any, groups []string, depth int, fn mask.Func) slog.Attr {
+	if err, ok := raw.(error); ok {
+		if _, usesJSON := err.(json.Marshaler); !usesJSON {
+			return slog.String(key, maskError(err, h.MaxErrorLength, fn))
+		}
+	}
+
+	if depth >= maxMaskDescentDepth {
+		return slog.String(key, depthLimitPlaceholder)
+	}
+
+	tree, failure := jsonTree(raw)
+	if failure != "" {
+		return slog.String(key, failure)
+	}
+
+	if fn != nil {
+		return slog.String(key, maskTree(fn, tree, depth))
+	}
+
+	value := h.walkJSON(tree, slices.Concat(groups, []string{key}), depth)
+	if key == "" && tree == nil {
+		// Preserve JSON null without turning this into an omitted zero Attr.
+		value = slog.AnyValue((*string)(nil))
+	}
+
+	if key == "" && value.Kind() == slog.KindGroup {
+		// An empty-key slog group is inlined, but a JSON object keeps its key.
+		value = slog.AnyValue(jsonValue(value))
+	}
+
+	return slog.Attr{Key: key, Value: value}
 }
 
 // jsonTree delegates names, promotion, omission, and custom encoding to JSON.
@@ -279,15 +301,6 @@ func jsonValue(value slog.Value) any {
 	return out
 }
 
-func maskJSON(fn mask.Func, raw any, depth int) string {
-	tree, failure := jsonTree(raw)
-	if failure != "" {
-		return failure
-	}
-
-	return maskTree(fn, tree, depth)
-}
-
 func maskTree(fn mask.Func, tree any, depth int) string {
 	remaining := maxContainerBreadth
 	if reason := treeLimit(tree, depth, &remaining); reason != "" {
@@ -328,7 +341,7 @@ func treeLimit(tree any, depth int, remaining *int) string {
 }
 
 // applyMask applies the masking function to an attribute value
-func (h *Walker) applyMask(attr slog.Attr, mask mask.Func, depth int) slog.Attr {
+func (h *Walker) applyMask(attr slog.Attr, mask mask.Func) slog.Attr {
 	switch attr.Value.Kind() {
 	case slog.KindString:
 		return slog.String(attr.Key, MaskString(mask, attr.Value.String()))
@@ -343,13 +356,6 @@ func (h *Walker) applyMask(attr slog.Attr, mask mask.Func, depth int) slog.Attr 
 
 	case slog.KindTime:
 		return slog.String(attr.Key, MaskString(mask, attr.Value.Time().String()))
-
-	case slog.KindAny:
-		// Top-level key matched: mask the entire value as a single
-		// string. Per-subfield masking for KindAny is handled at the
-		// maskAttribute level via walkJSON, which is
-		// where nested matches inside structs/maps/slices are found.
-		return slog.String(attr.Key, maskJSON(mask, attr.Value.Any(), depth))
 
 	default:
 		// For unknown types, convert to string and mask
