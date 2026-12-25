@@ -5,9 +5,13 @@
 package masking_test
 
 import (
+	"errors"
 	"log/slog"
+	"net/url"
 	"strings"
 	"testing"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
 
@@ -155,5 +159,34 @@ func FuzzUnmaskedFieldsAreUntouched(f *testing.F) {
 
 		require.Equal(t, sb.String(), out,
 			"a field nobody asked to mask was altered: %q", value)
+	})
+}
+
+func FuzzSanitizedErrorText(f *testing.F) {
+	f.Add("", uint16(1))
+	f.Add("invalid\xff UTF-8 �", uint16(64))
+	f.Add("first\r\nsecond\x1b[31m\u0085\u2028\u2029", uint16(64))
+	f.Add("two URLs: ssh://user@host and https://user:pass@host/p@th", uint16(1024))
+	f.Add(strings.Repeat("é", 512), uint16(1023))
+
+	f.Fuzz(func(t *testing.T, input string, maxBytes uint16) {
+		limit := max(1, int(maxBytes))
+		inner, store := newCaptureHandler()
+		h := portedHandler(t, inner, fieldOption("password", fullMask()), masking.WithMaxErrorLength(limit))
+		userinfo := url.UserPassword("user", input).String()
+		slog.New(h).Info("record",
+			"with", errors.New("s://"+userinfo+"@host/ "+input),
+			"without", errors.New("s://host/ "+input))
+
+		withUser := store.attrs["with"]
+		require.Equal(t, slog.KindString, withUser.Kind())
+		require.Equal(t, store.attrs["without"].Any(), withUser.Any())
+
+		text := withUser.String()
+		require.True(t, utf8.ValidString(text))
+		require.LessOrEqual(t, len(text), limit)
+		require.Equal(t, -1, strings.IndexFunc(text, unicode.IsControl))
+		require.NotContains(t, text, "\u2028")
+		require.NotContains(t, text, "\u2029")
 	})
 }
