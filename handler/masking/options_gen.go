@@ -31,6 +31,13 @@ func WithDefaults(v bool) Option {
 	}
 }
 
+// WithMaxErrorLength sets the byte limit for sanitized error text. Nonpositive values use DefaultMaxErrorLength.
+func WithMaxErrorLength(v int) Option {
+	return func(o *options) {
+		o.maxErrorLength = v
+	}
+}
+
 // WithMessageMask sets the messageMask option.
 func WithMessageMask(v mask.Func) Option {
 	return func(o *options) {
@@ -47,7 +54,9 @@ func WithRules(v ...mask.Rule) Option {
 
 // defaultOptions returns the default values for options.
 func defaultOptions() *options {
-	return &options{}
+	return &options{
+		maxErrorLength: DefaultMaxErrorLength,
+	}
 }
 
 // newOptions creates a new options with the given options.
